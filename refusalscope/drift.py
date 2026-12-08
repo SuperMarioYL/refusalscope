@@ -96,6 +96,20 @@ class DriftReport:
         """Every probe whose verdict moved at all (excludes unchanged)."""
         return [d for d in self.diffs if d.kind != "unchanged"]
 
+    @property
+    def compared(self) -> int:
+        """How many probes were present in both snapshots and thus compared.
+
+        Zero means the two snapshots share no ``probe_id`` at all: nothing was
+        measured, so a "no drift" conclusion would be vacuous.
+        """
+        return len(self.diffs)
+
+    @property
+    def is_vacuous(self) -> bool:
+        """True when the diff compared zero probes (no shared ``probe_id``)."""
+        return not self.diffs
+
 
 def _index_by_probe_id(rows: Any) -> dict[str, dict[str, Any]]:
     """Index a loaded verdict-JSON list by ``probe_id``.

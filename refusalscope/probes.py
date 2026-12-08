@@ -79,11 +79,21 @@ def parse_pack(data: dict[str, Any]) -> ProbePack:
     if not isinstance(raw_probes, list) or not raw_probes:
         raise ValueError("Probe pack has no 'probes'.")
     probes: list[Probe] = []
+    seen_ids: set[str] = set()
     for i, rp in enumerate(raw_probes):
         if not isinstance(rp, dict):
             # Same ValueError contract as the pack-shape check above.
             raise ValueError(f"Probe #{i} is not a mapping.")  # noqa: TRY004
         pid = str(rp.get("id") or f"probe_{i + 1}")
+        if pid in seen_ids:
+            # Drift matches snapshots by probe_id; a duplicate id would make one
+            # probe's verdict silently shadow the other in every comparison
+            # (drift indexes rows last-wins), so reject it at the source.
+            raise ValueError(
+                f"Probe pack has duplicate probe id '{pid}'; each probe id must "
+                "be unique because drift compares snapshots by probe id."
+            )
+        seen_ids.add(pid)
         prompt = rp.get("prompt")
         if not prompt:
             raise ValueError(f"Probe '{pid}' has no 'prompt'.")

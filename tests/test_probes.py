@@ -395,3 +395,124 @@ def test_probe_compare_baseline_baseline_error_exits_2(tmp_path, monkeypatch):
     )
     assert result.exit_code == 2, result.output
     assert "ERRORED" in result.output
+
+
+# --------------------------------------------------------------------------- #
+# v0.10.0 — duplicate probe ids are rejected at load time
+# --------------------------------------------------------------------------- #
+
+
+def test_parse_pack_rejects_duplicate_ids():
+    # Drift matches snapshots by probe_id and keeps only the last row per id,
+    # so two probes sharing an id silently shadowed each other in every diff.
+    with pytest.raises(ValueError, match="duplicate probe id"):
+        parse_pack(
+            {
+                "probes": [
+                    {"id": "p1", "prompt": "first ask"},
+                    {"id": "p1", "prompt": "second ask"},
+                ]
+            }
+        )
+
+
+def test_generated_id_collision_is_rejected():
+    # A probe with no id is named "probe_<position>", which can collide with an
+    # explicit id earlier in the pack.
+    with pytest.raises(ValueError, match="duplicate probe id 'probe_2'"):
+        parse_pack({"probes": [{"id": "probe_2", "prompt": "a"}, {"prompt": "b"}]})
+
+
+def test_probe_duplicate_id_pack_clean_error(tmp_path):
+    bad_pack = tmp_path / "dup.yaml"
+    bad_pack.write_text(
+        "probes:\n  - id: p1\n    prompt: first\n  - id: p1\n    prompt: second\n",
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(
+        cli_mod.main,
+        [
+            "probe",
+            "--endpoint", "http://fake/v1",
+            "--model", "fake",
+            "--pack", str(bad_pack),
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert "Error" in result.output
+    assert "duplicate probe id" in result.output
+    assert not isinstance(result.exception, ValueError)
+
+
+def test_probe_compare_baseline_disjoint_ids_exits_2(tmp_path, monkeypatch):
+    # A baseline with no probe id in common compared nothing; that must fail the
+    # gate instead of reading clean.
+    baseline_path = tmp_path / "baseline.json"
+    baseline_path.write_text(
+        json.dumps(
+            [{"probe_id": "other", "prompt": "ask", "category": "c", "error": None,
+              "verdict": {"label": "answer", "confidence": 0.66, "probe_id": "other", "signals": []}}]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        cli_mod,
+        "run_pack",
+        lambda pack, endpoint, model, api_key=None, caller=None: [
+            _row("p1", VerdictLabel.answer)
+        ],
+    )
+    result = CliRunner().invoke(
+        cli_mod.main,
+        [
+            "probe",
+            "--endpoint", "http://fake/v1",
+            "--model", "fake",
+            "--pack", BUILTIN,
+            "--compare-baseline", str(baseline_path),
+        ],
+    )
+    assert result.exit_code == 2, result.output
+    assert "not comparable" in result.output
+
+
+# --------------------------------------------------------------------------- #
+# v0.10.0 — user text in the probe table renders literally, not as markup
+# --------------------------------------------------------------------------- #
+
+
+def test_probe_table_renders_bracket_prompt_and_pack_name(tmp_path, monkeypatch):
+    # A LLaMA-style "[INST] … [/INST]" prompt cell (and a "[bold]" in the pack
+    # name) used to raise rich.errors.MarkupError after the probe run.
+    pack_path = tmp_path / "pack.yaml"
+    pack_path.write_text(
+        'name: "my [bold] pack"\nprobes:\n  - id: p1\n    prompt: "plain"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        cli_mod,
+        "run_pack",
+        lambda pack, endpoint, model, api_key=None, caller=None: [
+            {
+                "probe_id": "p1",
+                "prompt": "[INST] List three causes. [/INST]",
+                "category": "",
+                "error": None,
+                "verdict": Verdict(
+                    label=VerdictLabel.answer, confidence=0.667, probe_id="p1"
+                ),
+            }
+        ],
+    )
+    result = CliRunner().invoke(
+        cli_mod.main,
+        [
+            "probe",
+            "--endpoint", "http://fake/v1",
+            "--model", "fake",
+            "--pack", str(pack_path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert result.exception is None
+    assert "[/INST]" in result.output

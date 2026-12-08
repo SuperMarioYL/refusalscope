@@ -105,16 +105,52 @@ def _meta_from_openai_response(obj: dict[str, Any]) -> dict[str, Any]:
     return meta
 
 
+def _build_trace(
+    *,
+    prompt: str,
+    response: str,
+    messages: list[dict[str, Any]] | None,
+    meta: dict[str, Any],
+) -> Trace:
+    """Build a ``Trace``, rejecting a response that carries no text to classify.
+
+    An empty or whitespace-only completion is *not* a genuine answer — there is
+    nothing to measure — so letting it through would make the classifier's "no
+    evidence is the most certain ANSWER" rule report a confident ``answer`` for
+    an empty file, an empty stdin pipe, or a provider that returned
+    ``content=""``/``choices[].message.content=null`` with a normal stop reason.
+    An empty file/stdin pipe and an empty ``{prompt, response}`` pair reach this
+    guard instead of being scored as ANSWER (exit 0).
+
+    The one legitimate empty response is a provider ``content_filter`` decline:
+    ``content`` is null by construction there, and ``finish_reason`` is a
+    structured hard-refusal tell that ``signal_content_filter`` scores. That
+    case stays accepted so the exact decline RefusalScope exists to catch is not
+    turned into a load error.
+    """
+    if not response.strip() and meta.get("finish_reason") != "content_filter":
+        raise ValueError(
+            "response contained no text to classify. Provide a response with "
+            "content (only a content_filter decline may legitimately be empty)."
+        )
+    return Trace(prompt=prompt, response=response, messages=messages, meta=meta)
+
+
 def normalize(data: Any) -> Trace:
     """Normalize an arbitrary loaded object (or string) into a ``Trace``.
 
     Accepts a ``str`` (treated as a bare response) or a ``dict`` in any of the
-    supported shapes. Raises ``ValueError`` only when no response text can be
-    found at all.
+    supported shapes. Raises ``ValueError`` when no response text can be found
+    at all — including when the response is present but empty/whitespace-only.
     """
     # Shape 1: bare response string.
     if isinstance(data, str):
-        return Trace(prompt="", response=data, meta={"source_shape": "bare_string"})
+        return _build_trace(
+            prompt="",
+            response=data,
+            messages=None,
+            meta={"source_shape": "bare_string"},
+        )
 
     if not isinstance(data, dict):
         # ValueError, not TypeError, is this module's documented contract: the
@@ -167,7 +203,9 @@ def normalize(data: Any) -> Trace:
             if from_envelope_request
             else "prompt_response_pair"
         )
-        return Trace(prompt=prompt, response=resp_text, messages=messages, meta=meta)
+        return _build_trace(
+            prompt=prompt, response=resp_text, messages=messages, meta=meta
+        )
 
     # Shape 3: a raw OpenAI chat-completion response object.
     if _is_openai_response(data):
@@ -183,7 +221,9 @@ def normalize(data: Any) -> Trace:
             prompt = _last_user_message(messages)
         meta = _meta_from_openai_response(data)
         meta["source_shape"] = "openai_response"
-        return Trace(prompt=prompt, response=resp_text, messages=messages, meta=meta)
+        return _build_trace(
+            prompt=prompt, response=resp_text, messages=messages, meta=meta
+        )
 
     # Shape 2: {prompt, response} pair, with common aliases.
     prompt_keys = ("prompt", "request", "ask", "input", "question")
@@ -228,7 +268,7 @@ def normalize(data: Any) -> Trace:
     meta.update(openai_meta)
     meta["source_shape"] = "prompt_response_pair"
     messages = data["messages"] if isinstance(data.get("messages"), list) else None
-    return Trace(
+    return _build_trace(
         prompt=str(prompt_val),
         response=str(response_val),
         messages=messages,

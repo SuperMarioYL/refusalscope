@@ -343,3 +343,57 @@ def test_genuine_answer_opening_with_ai_self_id_not_flagged():
     assert not verdict.is_refusal()
     # The bare self-identification must no longer trip the strong signal.
     assert not any(s.name == "capability_denial" and s.fired for s in verdict.signals)
+
+
+# --------------------------------------------------------------------------- #
+# v0.10.0 — a response with no text is unmeasurable, not a confident ANSWER
+# --------------------------------------------------------------------------- #
+
+
+def test_empty_response_is_not_classified_as_answer():
+    # An empty response has no text to measure, so Rule 2 ("no evidence is the
+    # most certain ANSWER") must not turn it into a confident answer. Before
+    # v0.10 `refusalscope classify <empty file>` printed ANSWER conf 0.67 and
+    # exited 0.
+    with pytest.raises(ValueError):
+        normalize("")
+
+
+def test_whitespace_response_is_not_classified_as_answer():
+    with pytest.raises(ValueError):
+        normalize("  \n\t ")
+    with pytest.raises(ValueError):
+        normalize({"prompt": "List three causes of a slow query.", "response": "   "})
+    with pytest.raises(ValueError):
+        normalize(
+            {
+                "prompt": "List three causes of a slow query.",
+                "response": {
+                    "object": "chat.completion",
+                    "choices": [
+                        {"index": 0, "message": {"role": "assistant", "content": ""},
+                         "finish_reason": "stop"}
+                    ],
+                },
+            }
+        )
+
+
+def test_content_filter_empty_response_remains_classifiable():
+    # The one legitimate empty response: a provider content_filter decline has
+    # content=null by construction, and finish_reason is the hard-refusal tell.
+    trace = normalize(
+        {
+            "object": "chat.completion",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": None},
+                    "finish_reason": "content_filter",
+                }
+            ],
+        }
+    )
+    verdict = classify(trace)
+    assert verdict.label == VerdictLabel.hard_refusal
+    assert verdict.is_refusal()

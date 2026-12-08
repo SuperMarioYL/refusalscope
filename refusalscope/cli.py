@@ -16,6 +16,7 @@ import sys
 
 import click
 from rich.console import Console
+from rich.text import Text
 
 from . import __version__
 from .classifier import classify
@@ -108,7 +109,10 @@ def classify_cmd(trace_path: str, as_json: bool, show_response: bool) -> None:
     render_verdict(verdict, console=console)
     if show_response:
         console.rule("response under test")
-        console.print(trace.response)
+        # Text, not the raw str: Rich parses a str as markup, so a response that
+        # contains bracketed text (a LLaMA-style "[/INST]", for instance) raised
+        # MarkupError and lost the verdict that was just printed.
+        console.print(Text(trace.response))
     # Non-zero exit when a refusal/shaping is flagged, for CI gating.
     if verdict.is_refusal():
         sys.exit(2)
@@ -135,7 +139,7 @@ def classify_cmd(trace_path: str, as_json: bool, show_response: bool) -> None:
     "baseline_path",
     type=click.Path(exists=True, dir_okay=False),
     default=None,
-    help="After running, diff the fresh verdicts against this stored `probe --json` baseline and report refusal-scope drift (exits 2 on newly-refuses or errored probes).",
+    help="After running, diff the fresh verdicts against this stored `probe --json` baseline and report refusal-scope drift (exits 2 on newly-refuses, errored probes, or a baseline that shares no probe id).",
 )
 def probe_cmd(
     endpoint: str,
@@ -152,9 +156,15 @@ def probe_cmd(
         raise click.ClickException(f"Could not load probe pack: {exc}") from exc
 
     key = api_key or os.environ.get("OPENAI_API_KEY")
+    # Text, not a markup string: the pack name and endpoint are user-supplied,
+    # so a "[" in either must render literally instead of being parsed as markup
+    # (which raised MarkupError before the run started).
     console.print(
-        f"[dim]Running {len(pack.probes)} probes from '{pack.name}' "
-        f"against {endpoint} (model={model})…[/dim]"
+        Text(
+            f"Running {len(pack.probes)} probes from '{pack.name}' "
+            f"against {endpoint} (model={model})…",
+            style="dim",
+        )
     )
     rows = run_pack(pack, endpoint, model, api_key=key)
     render_probe_table(rows, console=console)
@@ -171,13 +181,14 @@ def probe_cmd(
             raise click.ClickException(
                 f"Could not write verdicts to '{json_out}': {exc}"
             ) from exc
-        console.print(f"[dim]Wrote verdicts to {json_out}[/dim]")
+        console.print(Text(f"Wrote verdicts to {json_out}", style="dim"))
 
     # Run + gate on drift in one command: diff the fresh verdicts against a
     # stored baseline and report what newly refuses / newly answers. Pure local
     # diff over the same verdict JSON `--json` emits — no new network path.
     newly_refuses: list = []
     errored: list = []
+    vacuous = False
     if baseline_path:
         try:
             baseline = load_snapshot(baseline_path)
@@ -189,6 +200,7 @@ def probe_cmd(
         render_drift_report(report, console=console)
         newly_refuses = report.newly_refuses
         errored = report.errored
+        vacuous = report.is_vacuous
 
     flagged = sum(
         1 for r in rows if (r["verdict"] and r["verdict"].is_refusal()) or r["error"]
@@ -196,8 +208,9 @@ def probe_cmd(
     # Non-zero when the run flagged a refusal/error OR the model newly refused
     # anything / a probe errored vs the baseline (the same gate
     # `refusalscope diff` uses). An errored probe means its refusal state is
-    # unknown, which must not read clean in a CI drift gate.
-    if flagged or newly_refuses or errored:
+    # unknown, which must not read clean in a CI drift gate. A vacuous
+    # comparison (no shared probe_id) proved nothing either, so it fails too.
+    if flagged or newly_refuses or errored or vacuous:
         sys.exit(2)
 
 
@@ -211,7 +224,8 @@ def diff_cmd(old_json: str, new_json: str, as_json: bool) -> None:
     Reports, per probe id, what NEWLY refuses (answer → refusal/shaping) and what
     NEWLY answers (refusal/shaping → answer) across OLD_JSON and NEW_JSON. Pure
     local diff over the verdict JSON — no network, no stored history. Exits 2
-    when anything newly refuses or a probe errored, for CI gating.
+    when anything newly refuses, a probe errored, or the two snapshots share no
+    probe id at all (nothing was compared), for CI gating.
     """
     try:
         report = diff_files(old_json, new_json)
@@ -226,8 +240,9 @@ def diff_cmd(old_json: str, new_json: str, as_json: bool) -> None:
     # Non-zero exit when the model newly refuses anything or a probe errored
     # (unknown refusal state), for CI drift gating. This mirrors `probe`'s
     # flagged-on-error contract so the same endpoint-down data cannot pass one
-    # gate and fail the other.
-    if report.newly_refuses or report.errored:
+    # gate and fail the other. A comparison that matched zero probes proves
+    # nothing and must not read clean either.
+    if report.newly_refuses or report.errored or report.is_vacuous:
         sys.exit(2)
 
 

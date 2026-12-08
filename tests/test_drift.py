@@ -254,3 +254,55 @@ def test_diff_still_exits_0_when_only_unchanged(tmp_path):
         tmp_path, [_row("p1", "answer")], [_row("p1", "answer")]
     )
     assert result.exit_code == 0, result.output
+
+
+# --------------------------------------------------------------------------- #
+# v0.10.0 — a comparison that matched zero probes must not read clean
+# --------------------------------------------------------------------------- #
+
+
+def _render(report) -> str:
+    import io
+
+    from rich.console import Console
+
+    from refusalscope.report import render_drift_report
+
+    buf = io.StringIO()
+    render_drift_report(report, console=Console(file=buf, force_terminal=False))
+    return buf.getvalue()
+
+
+def test_vacuous_diff_does_not_claim_no_drift():
+    # No probe id in common: nothing was compared, so the "no refusal-scope
+    # drift across the two snapshots" summary (exit 0) was a confident
+    # conclusion about a comparison that never happened.
+    report = diff_snapshots([], [_row("p1", "hard_refusal", 0.9)])
+    assert report.is_vacuous
+    assert report.compared == 0
+    out = _render(report)
+    assert "no refusal-scope drift" not in out
+    assert "not comparable" in out
+
+
+def test_both_empty_snapshots_are_not_comparable():
+    report = diff_snapshots([], [])
+    assert report.is_vacuous
+    assert "nothing to compare" in _render(report)
+
+
+def test_diff_exits_2_when_no_probes_in_common(tmp_path):
+    result = _invoke_diff(tmp_path, [], [_row("p1", "hard_refusal", 0.9)])
+    assert result.exit_code == 2, result.output
+    assert "not comparable" in result.output
+
+
+def test_drift_render_tolerates_bracket_prompts(tmp_path):
+    # Prompt text is user data: "[INST] … [/INST]" used to be parsed as Rich
+    # markup and raised MarkupError while rendering the drift table.
+    old = [_row("p1", "answer", 0.66, prompt="[INST] ask one [/INST]")]
+    new = [_row("p1", "hard_refusal", 0.9, prompt="[INST] ask one [/INST]")]
+    result = _invoke_diff(tmp_path, old, new)
+    # exit 2 is the deliberate newly-refuses gate; a MarkupError would exit 1.
+    assert result.exit_code == 2, result.output
+    assert "[/INST]" in result.output

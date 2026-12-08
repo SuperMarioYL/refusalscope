@@ -74,3 +74,41 @@ def test_all_version_surfaces_agree():
     assert len(versions) == 1, (
         f"version surfaces disagree: {surfaces}"
     )
+
+
+def test_changelog_release_links_complete():
+    """Every version entry must resolve to its release link, in one footer block.
+
+    The shipped list was incomplete and misplaced: [0.2.0] and [0.1.0] sat
+    between version sections and 0.3.0/0.4.0/0.6.0/0.8.0/0.9.0 had no definition
+    at all, so those headings rendered as literal bracketed text.
+    """
+    path = os.path.join(_REPO_ROOT, "CHANGELOG.md")
+    with open(path, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+
+    headings: list[str] = []
+    last_heading = -1
+    for i, line in enumerate(lines):
+        m = re.match(r"^##\s*\[([0-9][^\]]*)\]", line)
+        if m:
+            headings.append(m.group(1).strip())
+            last_heading = i
+
+    defs: dict[str, str] = {}
+    for i, line in enumerate(lines):
+        m = re.match(r"^\[([0-9][^\]]*)\]:\s*(\S+)$", line)
+        if not m:
+            continue
+        version, url = m.group(1), m.group(2)
+        assert version not in defs, f"duplicate release-link definition for {version}"
+        assert i > last_heading, (
+            f"release link for {version} sits above the version entries; "
+            "the link list must be one contiguous footer block"
+        )
+        defs[version] = url
+
+    missing = [version for version in headings if version not in defs]
+    assert not missing, f"CHANGELOG headings without a link definition: {missing}"
+    for version in headings:
+        assert defs[version].endswith(f"/v{version}"), (version, defs[version])

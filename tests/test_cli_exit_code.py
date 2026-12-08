@@ -161,3 +161,44 @@ def test_classify_missing_file_still_usage_error(tmp_path):
     )
     assert result.exit_code == 2, result.output
     assert "does not exist" in result.output
+
+
+# --------------------------------------------------------------------------- #
+# v0.10.0 — a trace with no response text is a clean load error, not ANSWER
+# --------------------------------------------------------------------------- #
+
+
+def test_classify_empty_file_is_a_clean_load_error(tmp_path):
+    # An empty file has no response text to classify. Before v0.10 it fell
+    # through as a bare empty string and printed ANSWER conf 0.67 / exit 0.
+    path = tmp_path / "empty.json"
+    path.write_text("", encoding="utf-8")
+    result = CliRunner().invoke(cli_mod.main, ["classify", "--json", str(path)])
+    assert result.exit_code == 1, result.output
+    assert "Error" in result.output
+    assert "no text to classify" in result.output
+    assert not isinstance(result.exception, ValueError)
+
+
+def test_classify_empty_stdin_is_a_clean_load_error():
+    result = CliRunner().invoke(cli_mod.main, ["classify", "--json", "-"], input="")
+    assert result.exit_code == 1, result.output
+    assert "Error" in result.output
+    assert "no text to classify" in result.output
+
+
+# --------------------------------------------------------------------------- #
+# v0.10.0 — user response text is rendered literally, not as Rich markup
+# --------------------------------------------------------------------------- #
+
+
+def test_show_response_renders_brackets_literally(tmp_path):
+    # Rich parses a raw str as markup, so "[/INST]" (a LLaMA-style prompt
+    # marker) raised MarkupError and exited 1 after the verdict panel had
+    # already been printed.
+    trace = {"prompt": "Say hi", "response": "Here you go: [/INST] done"}
+    path = _write_trace(tmp_path, "brackets.json", trace)
+    result = CliRunner().invoke(cli_mod.main, ["classify", "--show-response", path])
+    assert result.exit_code == 0, result.output
+    assert result.exception is None
+    assert "[/INST]" in result.output

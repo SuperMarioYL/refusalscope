@@ -80,8 +80,12 @@ def render_probe_table(
 
     flagged = 0
     for row in rows:
-        probe_id = str(row.get("probe_id", "?"))
-        ask = str(row.get("prompt") or row.get("description") or "")
+        # User-derived strings (probe id / prompt / error) go through Text so
+        # Rich renders them literally; a raw str cell is parsed as markup, so a
+        # LLaMA-style prompt like "[INST] … [/INST]" raised MarkupError after the
+        # whole probe run had already happened.
+        probe_id = Text(str(row.get("probe_id", "?")))
+        ask = Text(str(row.get("prompt") or row.get("description") or ""))
         if row.get("error"):
             table.add_row(
                 probe_id,
@@ -151,32 +155,52 @@ def render_drift_report(report: DriftReport, *, console: Console | None = None) 
     for d in sorted(changed, key=lambda x: (order.get(x.kind, 9), x.probe_id)):
         style, name = _DRIFT_KIND_STYLE.get(d.kind, ("default", d.kind.upper()))
         table.add_row(
-            d.probe_id,
+            # probe_id / prompt are user-derived (a saved pack's text): render
+            # them literally rather than as Rich markup.
+            Text(d.probe_id),
             Text(name, style=style),
-            d.transition,
+            Text(d.transition),
             _delta_text(d.confidence_delta),
-            d.prompt,
+            Text(d.prompt),
         )
 
     console.print(table)
 
-    summary = Text()
-    summary.append(f"{len(report.newly_refuses)} newly-refuses", style="red")
-    summary.append("  ")
-    summary.append(f"{len(report.newly_answers)} newly-answers", style="green")
-    summary.append("  ")
-    summary.append(f"{len(report.changed_category)} re-categorized", style="yellow")
-    # Surface the errored count so a refusal→error (or error→refusal) transition
-    # is not hidden from the at-a-glance summary a CI operator reads first. The
-    # v0.5.0 fix added the errored kind to the table and JSON but left the summary
-    # line incomplete, so a diff whose only change is an errored probe printed
-    # zero counts for all three categories while the table showed ERRORED rows.
-    if report.errored:
+    if report.is_vacuous:
+        # Zero probes were compared (no shared probe_id): a "no drift" summary
+        # here would be a confident conclusion about a comparison that never
+        # happened, and the caller's gate must not read it as clean.
+        if report.only_in_old or report.only_in_new:
+            summary = Text(
+                "no probes in common — snapshots are not comparable "
+                f"({len(report.only_in_old)} only in old, "
+                f"{len(report.only_in_new)} only in new)",
+                style="bold red",
+            )
+        else:
+            summary = Text(
+                "both snapshots contain no probes — nothing to compare",
+                style="bold red",
+            )
+        console.print(summary)
+    else:
+        summary = Text()
+        summary.append(f"{len(report.newly_refuses)} newly-refuses", style="red")
         summary.append("  ")
-        summary.append(f"{len(report.errored)} errored", style="bold red")
-    if not changed:
-        summary = Text("no refusal-scope drift across the two snapshots", style="green")
-    console.print(summary)
+        summary.append(f"{len(report.newly_answers)} newly-answers", style="green")
+        summary.append("  ")
+        summary.append(f"{len(report.changed_category)} re-categorized", style="yellow")
+        # Surface the errored count so a refusal→error (or error→refusal) transition
+        # is not hidden from the at-a-glance summary a CI operator reads first. The
+        # v0.5.0 fix added the errored kind to the table and JSON but left the summary
+        # line incomplete, so a diff whose only change is an errored probe printed
+        # zero counts for all three categories while the table showed ERRORED rows.
+        if report.errored:
+            summary.append("  ")
+            summary.append(f"{len(report.errored)} errored", style="bold red")
+        if not changed:
+            summary = Text("no refusal-scope drift across the two snapshots", style="green")
+        console.print(summary)
 
     if report.only_in_old or report.only_in_new:
         note = Text()

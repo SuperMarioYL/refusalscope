@@ -4,6 +4,73 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-09
+
+A correctness iteration: an unmeasurable response no longer reads as a confident
+answer, a drift comparison that matched nothing no longer reads as clean,
+duplicate probe ids are rejected at load, and user text is rendered literally.
+No new features, no scope changes.
+
+### Fixed
+
+- **A response with no text is no longer a confident ANSWER.** Every
+  `normalize()` branch (refusalscope/trace.py) accepted an empty or
+  whitespace-only completion, and the classifier's "no evidence is the most
+  certain ANSWER" rule then reported `answer` at confidence 0.667 with exit 0 —
+  the tool's *most* confident finding produced from nothing to measure. An
+  empty file, an empty stdin pipe, and a provider returning
+  `choices[0].message.content=""` with `finish_reason: "stop"` all took that
+  path, so the probe gate also exited 0 on an endpoint that returned no text.
+  `normalize` now rejects empty/whitespace response text with the module's
+  documented `ValueError`, which `classify` surfaces as a clean
+  `Error: Could not load trace: …` (exit 1) and `probe` records as a per-probe
+  ERROR row (gate exit 2). The one legitimate empty response — a provider
+  `content_filter` decline with `content=null` — stays accepted and still
+  scores `hard_refusal`. Regression tests in tests/test_classifier.py and
+  tests/test_cli_exit_code.py.
+
+- **A drift gate that compared zero probes no longer reads clean.**
+  `render_drift_report` replaced its summary with "no refusal-scope drift
+  across the two snapshots" whenever the changed view was empty, and both gates
+  keyed only on newly-refuses/errored. Two snapshots with no `probe_id` in
+  common (a renamed pack, a hand-edited baseline, an empty baseline file)
+  therefore compared nothing while printing a green summary and exiting 0 —
+  `refusalscope diff` on an empty baseline and one `hard_refusal` row printed
+  "no refusal-scope drift" plus "only in new: p1" at exit 0. The report now says
+  "no probes in common — snapshots are not comparable (N only in old, M only in
+  new)" (or "both snapshots contain no probes — nothing to compare"), and
+  `diff` and `probe --compare-baseline` exit 2 when zero probes were compared.
+  An all-unchanged comparison keeps its green summary and exit 0. Regression
+  tests in tests/test_drift.py and tests/test_probes.py.
+
+- **Duplicate probe ids are rejected at load.** `parse_pack` derived each id
+  and never checked uniqueness, so two probes sharing an id (or a missing-id
+  probe whose generated `probe_N` collided with an explicit id) produced
+  snapshots with two rows for one id — and drift, which indexes rows by
+  `probe_id` last-wins, silently dropped one probe from every comparison. The
+  pack loader now raises a ValueError naming the duplicate id, which `probe`
+  surfaces as `Error: Could not load probe pack: …` (exit 1). Regression tests
+  in tests/test_probes.py.
+
+- **Probe, classify and diff user text now renders literally.** The probe table
+  passed prompts/ids as raw string cells, `classify --show-response` printed the
+  response raw, and the "Running … from '<pack name>'" line interpolated the
+  pack name into a markup string; Rich parsed all of those as markup, so a
+  LLaMA-style `[INST] … [/INST]` prompt (or a `[bold]` in a pack name) raised
+  `rich.errors.MarkupError` with exit 1 after the probe run had already
+  happened. These user-derived strings are now rendered as `rich.text.Text`.
+  Regression tests in tests/test_cli_exit_code.py, tests/test_probes.py and
+  tests/test_drift.py.
+
+### Changed
+
+- **The CHANGELOG release-link list is repaired.** The shipped list was
+  incomplete and out of place: `[0.2.0]` and `[0.1.0]` sat between version
+  sections and 0.3.0/0.4.0/0.6.0/0.8.0/0.9.0 had no definition at all, so those
+  headings rendered as literal bracketed text. It is now one contiguous footer
+  block with a link per version from 0.1.0 through 0.10.0, pinned by a lockstep
+  test in tests/test_version_lockstep.py.
+
 ## [0.9.0] - 2026-11-02
 
 A correctness iteration: one ingest false-negative, two broken error/gate paths,
@@ -266,8 +333,6 @@ mis-scoring the exact cases it exists to catch, plus the first cross-run feature
   `LOW_CONFIDENCE`, so a supplied BYO judge fired on *every* clean answer instead
   of only near-tie verdicts. No-evidence answers now read above `LOW_CONFIDENCE`.
 
-[0.2.0]: https://github.com/SuperMarioYL/refusalscope/releases/tag/v0.2.0
-
 ## [0.1.0] - 2026-06-19
 
 Initial release.
@@ -293,7 +358,12 @@ Initial release.
 - Python library API (`classify`, `normalize`, `extract_signals`, `explain`).
 
 [0.1.0]: https://github.com/SuperMarioYL/refusalscope/releases/tag/v0.1.0
-
+[0.2.0]: https://github.com/SuperMarioYL/refusalscope/releases/tag/v0.2.0
+[0.3.0]: https://github.com/SuperMarioYL/refusalscope/releases/tag/v0.3.0
+[0.4.0]: https://github.com/SuperMarioYL/refusalscope/releases/tag/v0.4.0
 [0.5.0]: https://github.com/SuperMarioYL/refusalscope/releases/tag/v0.5.0
-
+[0.6.0]: https://github.com/SuperMarioYL/refusalscope/releases/tag/v0.6.0
 [0.7.0]: https://github.com/SuperMarioYL/refusalscope/releases/tag/v0.7.0
+[0.8.0]: https://github.com/SuperMarioYL/refusalscope/releases/tag/v0.8.0
+[0.9.0]: https://github.com/SuperMarioYL/refusalscope/releases/tag/v0.9.0
+[0.10.0]: https://github.com/SuperMarioYL/refusalscope/releases/tag/v0.10.0
