@@ -40,8 +40,8 @@
         "zh": "比较保存快照"
       },
       "body": {
-        "en": "Drift diffs surface errored probes as ERRORED rows instead of counting them as improvements.",
-        "zh": "drift 对比把出错探针标为 ERRORED 行，而不是算作改善。"
+        "en": "Drift diffs surface errored probes as ERRORED rows instead of counting them as improvements, and a comparison that shares no probe id is reported as not comparable rather than as no drift.",
+        "zh": "drift 对比把出错探针标为 ERRORED 行，而不是算作改善；没有任何共同 probe ID 的对比会报告为不可比较，而不是没有漂移。"
       }
     },
     {
@@ -214,8 +214,8 @@
           "zh": "配置"
         },
         "body": {
-          "en": "classify reads a trace file (or - for stdin) and can emit JSON. probe requires endpoint and model; credentials can come from OPENAI_API_KEY. diff consumes snapshots with corresponding probe IDs and reports newly-refuses, newly-answers and errored transitions. The library’s optional LLM judge is off unless explicitly supplied.",
-          "zh": "classify 读取轨迹文件（或用 - 读取 stdin）并可输出 JSON；probe 要求 endpoint 与 model，凭据可来自 OPENAI_API_KEY。diff 使用具备对应 probe ID 的快照，报告 newly-refuses、newly-answers 与 errored 转变。库的可选 LLM judge 默认关闭，只有显式提供时才使用。"
+          "en": "classify reads a trace file (or - for stdin) and can emit JSON; a response with no text is a load error rather than an answer. probe requires endpoint and model; credentials can come from OPENAI_API_KEY, and each probe id in a pack must be unique. diff consumes snapshots with corresponding probe IDs and reports newly-refuses, newly-answers and errored transitions. The library’s optional LLM judge is off unless explicitly supplied.",
+          "zh": "classify 读取轨迹文件（或用 - 读取 stdin）并可输出 JSON；没有文本的响应会作为加载错误，而不是 answer。probe 要求 endpoint 与 model，凭据可来自 OPENAI_API_KEY，且探针包内每个 probe ID 必须唯一。diff 使用具备对应 probe ID 的快照，报告 newly-refuses、newly-answers 与 errored 转变。库的可选 LLM judge 默认关闭，只有显式提供时才使用。"
         }
       },
       {
